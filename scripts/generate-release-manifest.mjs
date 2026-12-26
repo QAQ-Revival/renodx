@@ -238,6 +238,41 @@ async function readJson(filepath) {
   }
 }
 
+const SNAPSHOT_ADDON = /^renodx-([\w-][\w.-]*)\.addon(64|32)$/i;
+
+async function publishedSnapshot() {
+  const releases = '/clshortfuse/renodx/releases';
+  const prefix = releases + '/download/snapshot/';
+  try {
+    const response = await fetch('https://api.github.com/repos' + releases + '/tags/snapshot', { signal: AbortSignal.timeout(20000) });
+    if (response.ok) {
+      const release = await response.json();
+      const addons = release.assets.filter(asset => SNAPSHOT_ADDON.test(asset.name));
+      if (addons.length && addons.every(asset => asset.browser_download_url === 'https://github.com' + prefix + asset.name
+          && Number.isSafeInteger(asset.size) && asset.size > 0)) return addons;
+    }
+  } catch { /* Anonymous API requests can be blocked while the public release is available. */ }
+
+  const response = await fetch('https://github.com' + releases + '/expanded_assets/snapshot', { signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw new Error(`Snapshot release lookup failed: ${response.status}`);
+  const addons = [];
+  const units = { BYTES: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3 };
+  for (const [, row] of (await response.text()).matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
+    const link = /<a\b[^>]*\shref=["'](?:https:\/\/github\.com)?(\/[^"']+)["']/i.exec(row)?.[1];
+    if (!link?.startsWith(prefix)) continue;
+    const name = link.slice(prefix.length);
+    if (!SNAPSHOT_ADDON.test(name)) continue;
+    // The release page rounds byte counts. This is only used in the local preview.
+    const displayed = />\s*(\d+(?:\.\d+)?)\s+(Bytes|KB|MB|GB)\s*<\//i.exec(row);
+    if (!displayed) throw new Error(`Snapshot size missing for ${name}`);
+    const size = Math.round(Number(displayed[1]) * units[displayed[2].toUpperCase()]);
+    addons.push({ name, size, browser_download_url: 'https://github.com' + link });
+  }
+  if (!addons.length) throw new Error('No snapshot add-ons found on the release page.');
+  console.warn('Snapshot sizes are estimates from the GitHub release page.');
+  return addons;
+}
+
 async function main() {
   const start = Date.now();
   const releaseDir = path.resolve(RELEASE_DIR);
@@ -320,12 +355,8 @@ async function main() {
 
   // Optional local preview: use actual published assets, never guessed URLs.
   if (process.argv.includes('--published-snapshot')) {
-    const response = await fetch('https://api.github.com/repos/clshortfuse/renodx/releases/tags/snapshot');
-    if (!response.ok) throw new Error(`Snapshot release lookup failed: ${response.status}`);
-    const release = await response.json();
-    for (const asset of release.assets ?? []) {
-      const match = asset.name.match(/^renodx-(.+)\.addon(64|32)$/i);
-      if (!match) continue;
+    for (const asset of await publishedSnapshot()) {
+      const match = asset.name.match(SNAPSHOT_ADDON);
       const mod = await loadModMetadata(match[1]);
       const arch = match[2] === '64' ? 'x64' : 'x86';
       if (!mod || !isDeployArchitectureSupported(mod.deploy, arch)

@@ -184,6 +184,7 @@ function Get-GitHubReleaseAssetDownloadInfo {
     'Accept' = 'application/vnd.github+json'
   }
   $releaseApiUrl = "https://api.github.com/repos/$Repo/releases/tags/$Tag"
+  $downloadPath = "/$Repo/releases/download/$Tag/"
   $originalSecurityProtocol = [Net.ServicePointManager]::SecurityProtocol
 
   try {
@@ -191,20 +192,43 @@ function Get-GitHubReleaseAssetDownloadInfo {
       [Net.ServicePointManager]::SecurityProtocol = $originalSecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     }
 
-    $response = Invoke-WebRequest -Uri $releaseApiUrl -Headers $headers -UseBasicParsing -ErrorAction Stop
-    $release = $response.Content | ConvertFrom-Json
-    $asset = @($release.assets | Where-Object { $_.name -match $AssetPattern } | Select-Object -First 1)
+    try {
+      $response = Invoke-WebRequest -Uri $releaseApiUrl -Headers $headers -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
+      $release = $response.Content | ConvertFrom-Json -ErrorAction Stop
+      $asset = $release.assets | Where-Object {
+        $_.name -match $AssetPattern -and $_.browser_download_url -ceq "https://github.com$downloadPath$($_.name)"
+      } | Select-Object -First 1
+      if (-not $asset -or $asset.digest -notmatch '^sha256:[a-f0-9]{64}$') {
+        throw 'No matching release asset with a digest in the API response.'
+      }
+      $archiveName = $asset.name
+      $digest = $asset.digest.Substring(7)
+    } catch {
+      # The release page publishes the same digest. Do not forward API headers to it.
+      $response = Invoke-WebRequest -Uri "https://github.com/$Repo/releases/expanded_assets/$Tag" -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
+      $link = '<a\b[^>]*\shref=["''](?:https://github\.com)?' + [regex]::Escape($downloadPath) + '([\w.-]+)["'']'
+      $archiveName = $null
+      foreach ($row in [regex]::Matches($response.Content, '(?is)<li\b[^>]*>(.*?)</li>')) {
+        if ($row.Value -cnotmatch $link) { continue }
+        $name = $Matches[1]
+        if ($name -match $AssetPattern -and $row.Value -match '\bsha256:([a-f0-9]{64})\b') {
+          $archiveName = $name
+          $digest = $Matches[1]
+          break
+        }
+      }
+      if (-not $archiveName) {
+        throw "No release asset with a digest matched pattern '$AssetPattern' for $Repo tag $Tag"
+      }
+    }
   } finally {
     [Net.ServicePointManager]::SecurityProtocol = $originalSecurityProtocol
   }
 
-  if ($asset.Count -eq 0) {
-    throw "No release asset matched pattern '$AssetPattern' for $Repo tag $Tag"
-  }
-
   $downloadInfo = [pscustomobject]@{
-    Url = $asset[0].browser_download_url
-    ArchiveName = $asset[0].name
+    Url = "https://github.com$downloadPath$archiveName"
+    ArchiveName = $archiveName
+    Sha256 = $digest
   }
   $script:ResolvedToolDownloads[$cacheKey] = $downloadInfo
   return $downloadInfo
@@ -633,7 +657,11 @@ function Install-Tools {
     }
 
     $installSucceeded = $true
-    if ($needsInstall) {
+    if ($downloadInfo.PSObject.Properties['Sha256'] -and
+        (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $downloadInfo.Sha256) {
+      Write-Warn "SHA-256 mismatch for $archivePath. Skipping installation."
+      $installSucceeded = $false
+    } elseif ($needsInstall) {
       $installSucceeded = Install-ToolFromArchive -Name $name -ArchivePath $archivePath
     }
 
