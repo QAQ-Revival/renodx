@@ -1,6 +1,6 @@
 [submodule "external/reshade"]
   path = external/reshade
-  url = https://github.com/QAQ-Revival/reshade.git
+  url = https://github.com/Mira-Tools/reshade.git
   branch = renodx-sdk
 
 [submodule "external/Streamline"]

@@ -88,9 +88,9 @@ function build({ output = path.join(workspace, 'local-components/endfield-hdr'),
     run('git', ['fetch', '--no-tags', '--no-recurse-submodules', 'https://github.com/clshortfuse/renodx.git', 'refs/heads/main:' + upstream]);
   }
   const base = run('git', ['merge-base', 'HEAD', upstream]);
-  const version = '0.1.0.' + run('git', ['rev-list', '--count', '--no-merges', '--author=qaq-revival-publisher', base + '..HEAD']);
+  const version = '0.1.0.' + run('git', ['rev-list', '--count', '--no-merges', '--author=qaq-revival-publisher', '--author=mira-publisher', base + '..HEAD']);
   const reshadeVersion = /VERSION_STRING_PRODUCT "([^"]+)"/.exec(fs.readFileSync(path.join(reshade, 'res/version.h'), 'utf8'))?.[1];
-  const manifest = { source: 'https://github.com/QAQ-Revival/renodx', sourceCommit, version, backend: 'd3d11', reshade: { source: 'https://github.com/QAQ-Revival/reshade', sourceCommit: run('git', ['rev-parse', 'HEAD'], { cwd: reshade }), version: reshadeVersion }, files };
+  const manifest = { source: 'https://github.com/Mira-Tools/renodx', sourceCommit, version, backend: 'd3d11', reshade: { source: 'https://github.com/Mira-Tools/reshade', sourceCommit: run('git', ['rev-parse', 'HEAD'], { cwd: reshade }), version: reshadeVersion }, files };
   fs.writeFileSync(path.join(output, 'component.json'), JSON.stringify(manifest, null, 2) + '\n');
   console.log('Built Endfield HDR ' + version + ' (' + sourceCommit.slice(0, 12) + ')');
   return manifest;
